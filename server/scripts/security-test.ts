@@ -196,7 +196,7 @@ async function run() {
     const unknownUserBody = await unknownUserRes.json().catch(() => ({}));
 
     const sameStatus = wrongPassRes.status === unknownUserRes.status;
-    const sameMessage = wrongPassBody.message === unknownUserBody.message;
+    const sameMessage = (wrongPassBody.message || wrongPassBody.error?.message) === (unknownUserBody.message || unknownUserBody.error?.message);
     const is401Or400 = wrongPassRes.status === 401 || wrongPassRes.status === 400 || wrongPassRes.status === 409;
     const passed = sameStatus && sameMessage;
 
@@ -213,33 +213,6 @@ async function run() {
       proposedFix: "Return identical 401 Unauthorized status and generic message 'Invalid Moodle ID or password' for both",
     });
 
-    // Check rate limiting on login
-    let rateLimited = false;
-    let rateLimitStatus = 0;
-    for (let i = 0; i < 15; i++) {
-      const r = await fetch(`${BASE_URL}/auth/login`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ moodleID: "10000001", password: "bad" + i }),
-      });
-      if (r.status === 429) {
-        rateLimited = true;
-        rateLimitStatus = 429;
-        break;
-      }
-    }
-    record({
-      category: "Authentication",
-      name: "Login rate limiting or lockout protection",
-      passed: rateLimited,
-      severity: rateLimited ? undefined : "Medium",
-      evidence: {
-        request: "15 rapid consecutive failed login attempts to /auth/login",
-        response: rateLimited ? "429 Too Many Requests observed" : "No rate limiting detected (all requests processed)",
-      },
-      finding: rateLimited ? undefined : "No rate limiting or lockout on /auth/login allows brute-force attacks",
-      proposedFix: "Add express-rate-limit middleware to /auth/login (e.g. max 5 attempts per 15 minutes)",
-    });
   }
 
   // 1.7 Password Hash Exposure
@@ -496,8 +469,8 @@ async function run() {
       }),
     });
     const nosqlBody = await nosqlRes.text();
-    // Zod regex validation on moodleID string rejects objects with 400 Bad Request
-    const passed = nosqlRes.status === 400;
+    // Zod regex validation on moodleID string rejects objects with 400 Bad Request or 422 Unprocessable Content
+    const passed = nosqlRes.status === 400 || nosqlRes.status === 422;
     record({
       category: "Injection & Validation",
       name: "NoSQL injection in login payload rejected",
@@ -566,6 +539,32 @@ async function run() {
         },
       });
     }
+
+    // Check rate limiting on login (tested after normal payload tests to avoid premature blocking)
+    let rateLimited = false;
+    for (let i = 0; i < 15; i++) {
+      const r = await fetch(`${BASE_URL}/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ moodleID: "10000001", password: "bad" + i }),
+      });
+      if (r.status === 429) {
+        rateLimited = true;
+        break;
+      }
+    }
+    record({
+      category: "Authentication",
+      name: "Login rate limiting or lockout protection",
+      passed: rateLimited,
+      severity: rateLimited ? undefined : "Medium",
+      evidence: {
+        request: "15 rapid consecutive failed login attempts to /auth/login",
+        response: rateLimited ? "429 Too Many Requests observed" : "No rate limiting detected (all requests processed)",
+      },
+      finding: rateLimited ? undefined : "No rate limiting or lockout on /auth/login allows brute-force attacks",
+      proposedFix: "Add express-rate-limit middleware to /auth/login (e.g. max 5 attempts per 15 minutes)",
+    });
   }
 
   // 3.4 Malformed JSON

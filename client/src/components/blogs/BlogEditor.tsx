@@ -53,8 +53,8 @@ export function BlogEditor({ value, onChange, onImageUpload, placeholder = "Writ
         const url = await onImageUpload(file);
 
         insertImage(url);
-      } catch (error  : any) {
-        console.error("Image upload failed:", error);
+      } catch (error: any) {
+        // Notification is already toasted to user
       } finally {
         setUploading(false);
       }

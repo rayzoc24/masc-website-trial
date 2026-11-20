@@ -33,8 +33,10 @@ const uploadFeedback = asyncHandler(async (req: AuthenticatedRequest, res: Respo
   if (!user) throw new ApiError(FORBIDDEN, "invalid use id provided");
 
   // check if the user is marked present
-  const isPresent = eventExist.attendedStudentsID.has(user.moodleID);
-  if (!isPresent) throw new ApiError(UNAUTHORIZED, "mark your attendance to fill the feedback");
+  const isPresent = eventExist.attendedStudentsID.some(
+    (id: any) => id.toString() === user._id.toString()
+  );
+  if (!isPresent) throw new ApiError(FORBIDDEN, "mark your attendance to fill the feedback");
 
   // check if a feedback is already made
   const feedBackAlreadyExist = await FeedBack.findOne({ eventID: eventExist._id, userID });
@@ -60,20 +62,14 @@ const getFeedbackCsv = asyncHandler(async (req: AuthenticatedRequest, res: Respo
   const user = await User.findById(userID);
   if (!user) throw new ApiError(NOT_FOUND, "invalid payload, failed to fetch user");
 
-  // check is the user role is organizor
-  if (user.role === "USER") throw new ApiError(UNAUTHORIZED, "cant perform this action");
-
-  // check if user is in the  organization who hosted the event
-  const eventData = await Event.findById(eventID);
-  if (!eventData) throw new ApiError(404, "event not found");
-
-  const isAuthorizedToGetDetails = user.organizationID.some(
-    (orgId: ObjectId) => orgId.toString() === eventData.organizationID.toString(),
-  );
-
-  if (!isAuthorizedToGetDetails) {
-    throw new ApiError(403, "you are not allowed to request this event detail");
+  // check is the user role is organizor or admin
+  if (!["ORGANIZOR", "ADMIN"].includes(user.role)) {
+    throw new ApiError(FORBIDDEN, "access denied, you are not authorized to perform this action");
   }
+
+  // check if event exists
+  const eventData = await Event.findById(eventID);
+  if (!eventData) throw new ApiError(NOT_FOUND, "event not found");
 
   // get all the feedback doc with the eventID and populate the user
   const allFeedbacks = await FeedBack.find({ eventID }).populate<{ userID: UserDocument }>("userID");

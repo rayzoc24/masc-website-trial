@@ -39,6 +39,7 @@ const userSchema = new Schema<UserDocument>(
       type: String,
       required: true,
       minlength: 6,
+      select: false,
     },
     division: {
       type: String,
@@ -73,6 +74,20 @@ const userSchema = new Schema<UserDocument>(
   },
   { timestamps: true },
 );
+
+userSchema.set("toJSON", {
+  transform: (_doc, ret: any) => {
+    delete ret.password;
+    return ret;
+  },
+});
+
+userSchema.set("toObject", {
+  transform: (_doc, ret: any) => {
+    delete ret.password;
+    return ret;
+  },
+});
 
 userSchema.pre("save", async function (next) {
   if (this.isModified("password")) {

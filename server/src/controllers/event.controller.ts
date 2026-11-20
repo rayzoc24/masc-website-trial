@@ -22,6 +22,7 @@ import {
   BAD_REQUEST,
   CONFLICT,
   CREATED,
+  FORBIDDEN,
   INTERNAL_SERVER_ERROR,
   NOT_FOUND,
   OK,
@@ -29,6 +30,7 @@ import {
 } from "../constants/status-codes";
 
 import type { ObjectId } from "mongoose";
+import DOMPurify from "isomorphic-dompurify";
 
 import ExcelJS from "exceljs";
 import { isAdmin, isOrganizor } from "../utils/roles";
@@ -67,24 +69,27 @@ const getEventBySlug = asyncHandler(async (req: Request, res: Response) => {
 
 // organizors can host an event
 const hostEvent = asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
-  //validate the payload by zod
-  const data = hostEventSchema.parse(req.body);
-
   // get the authenticated user payload
   if (!req.user || !req.user.userID) throw new ApiError(UNAUTHORIZED, "unauthorized to perform this action");
   const { userID } = req.user;
   if (!userID) throw new ApiError(UNAUTHORIZED, "Bad request, userID is missing");
 
-  // check if user is has the organizor role
+  // check if user has the admin role
   const user = await User.findById(userID);
   if (!user) throw new ApiError(NOT_FOUND, "invalid token provided, failed to fetch user");
 
-  if (!isAdmin(user.role)) throw new ApiError(UNAUTHORIZED, "unauthorized to perform this action");
+  if (!isAdmin(user.role)) throw new ApiError(FORBIDDEN, "access denied, admin role required");
+
+  // validate the payload by zod
+  const data = hostEventSchema.parse(req.body);
 
   const slug = `${data.title}`.trim().toLowerCase().replace(/\s+/g, "-");
 
+  // sanitize description against XSS
+  const sanitizedDescription = DOMPurify.sanitize(data.description);
+
   // create an event
-  const event = await Event.create({...data, slug});
+  const event = await Event.create({ ...data, description: sanitizedDescription, slug });
 
   // send a response
   res.status(CREATED).json({ event, message: "event hosted successfully", succee: true });
@@ -107,10 +112,13 @@ const updateEventInformation = asyncHandler(async (req: AuthenticatedRequest, re
   // check if user is has the organizor role
   const user = await User.findById(userID);
   if (!user) throw new ApiError(NOT_FOUND, "invalid token provided, failed to fetch user");
-  if (!isAdmin(user.role)) throw new ApiError(UNAUTHORIZED, "unauthorized to perform this action");
+  if (!isAdmin(user.role)) throw new ApiError(FORBIDDEN, "access denied, admin role required");
 
   if (toUpdateData.title) {
     toUpdateData.slug = `${toUpdateData.title}`.trim().toLowerCase().replace(/\s+/g, "-");
+  }
+  if (toUpdateData.description) {
+    toUpdateData.description = DOMPurify.sanitize(toUpdateData.description);
   }
 
   // update the event
@@ -134,7 +142,7 @@ const deleteEvent = asyncHandler(async (req: AuthenticatedRequest, res: Response
   // check if user is has the organizor role
   const user = await User.findById(userID);
   if (!user) throw new ApiError(NOT_FOUND, "invalid token provided, failed to fetch user");
-  if (!isAdmin(user.role)) throw new ApiError(UNAUTHORIZED, "unauthorized to perform this action");
+  if (!isAdmin(user.role)) throw new ApiError(FORBIDDEN, "access denied, admin role required");
 
   // check if such event exist - masc client is passing slug here so im not changing the var names but fetch event by slug here
   const event = await Event.findOne({ slug });
@@ -219,17 +227,17 @@ const markAttendanceForEvent = asyncHandler(async (req: AuthenticatedRequest, re
   if (!user) throw new ApiError(NOT_FOUND, "invalid payload, failed to fetch user");
 
   // check is the user role is organizor
-  if (user.role === "USER") throw new ApiError(UNAUTHORIZED, "cant perform this action");
+  if (user.role === "USER" || !isOrganizor(user.role)) {
+    throw new ApiError(FORBIDDEN, "access denied, organizor role required");
+  }
 
   // check if user is in the  organization who hosted the event
   const eventData = await Event.findById(eventID);
-  if (!eventData) throw new ApiError(404, "event not found");
+  if (!eventData) throw new ApiError(NOT_FOUND, "event not found");
 
   // fetch the userID of student using moodleID
   const student = await User.findOne({ moodleID });
-  if (!student) throw new ApiError(NOT_FOUND, "failed to find an accounr using the provided moodleID");
-
-  if (!isOrganizor(user.role)) throw new ApiError(UNAUTHORIZED, "unauthorized to perform this action");
+  if (!student) throw new ApiError(NOT_FOUND, "failed to find an account using the provided moodleID");
 
   // check if student attendance is already marked
   const alreadyMarkedAttendance = await Attendance.findOne({ studentID: student._id, eventID: eventData._id });
@@ -276,7 +284,7 @@ const getMarkedAttendanceData = asyncHandler(async (req: AuthenticatedRequest, r
   const user = await User.findById(userID);
   if (!user) throw new ApiError(NOT_FOUND, "invalid payload, failed to fetch user");
 
-  if (!isOrganizor(user.role)) throw new ApiError(UNAUTHORIZED, "unauthorized to perform this action");
+  if (!isOrganizor(user.role)) throw new ApiError(FORBIDDEN, "access denied, organizor role required");
 
   const markedStudentList = await Attendance.find({ eventID }).populate({
     path: "studentID",
@@ -301,7 +309,7 @@ const getRegisteredStudents = asyncHandler(async (req: AuthenticatedRequest, res
   if (!user) throw new ApiError(NOT_FOUND, "invalid payload, failed to fetch user");
 
   // check is the user role is organizor
-  if (!isOrganizor(user.role)) throw new ApiError(UNAUTHORIZED, "unauthorized to perform this action");
+  if (!isOrganizor(user.role)) throw new ApiError(FORBIDDEN, "access denied, organizor role required");
 
   // check if user is in the  organization who hosted the event
   const eventData = await Event.findById(eventID);
@@ -394,13 +402,13 @@ const getAttendedStudents = asyncHandler(async (req: AuthenticatedRequest, res: 
   if (!user) throw new ApiError(NOT_FOUND, "invalid payload, failed to fetch user");
 
   // check is the user role is organizor
-  if (user.role === "USER") throw new ApiError(UNAUTHORIZED, "cant perform this action");
+  if (user.role === "USER" || !isOrganizor(user.role)) {
+    throw new ApiError(FORBIDDEN, "access denied, organizor role required");
+  }
 
   // check if user is in the  organization who hosted the event
   const eventData = await Event.findById(eventID);
-  if (!eventData) throw new ApiError(404, "event not found");
-
-  if (!isOrganizor(user.role)) throw new ApiError(UNAUTHORIZED, "unauthorized to perform this action");
+  if (!eventData) throw new ApiError(NOT_FOUND, "event not found");
 
   // fetch the list and populate it
   const attendanceList = await Attendance.find({ eventID }).populate<{ studentID: UserDocument }>({

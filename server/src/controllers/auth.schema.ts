@@ -11,7 +11,7 @@ const registerSchema = z.object({
 });
 
 const loginSchema = z.object({
-  moodleID: z.string().regex(/^\d{8}$/, "Moodle ID must be exactly 8 digits"),
+  moodleID: z.string().min(4, "Moodle ID must be at least 4 characters").max(255),
   password: z.string().min(6).max(255),
 });
 

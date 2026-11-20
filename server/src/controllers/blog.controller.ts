@@ -3,9 +3,10 @@ import { Blog } from "../models/blog.model";
 import { createBlogSchema, updateBlogSchema } from "./blog.schema";
 import ApiError from "../utils/apiError";
 import type { AuthenticatedRequest } from "../middlewares/auth.middleware";
-import { BAD_REQUEST, CONFLICT, NOT_FOUND, OK, UNAUTHORIZED } from "../constants/status-codes";
+import { BAD_REQUEST, CONFLICT, FORBIDDEN, NOT_FOUND, OK, UNAUTHORIZED } from "../constants/status-codes";
 import { User } from "../models/user.model";
 import asyncHandler from "../utils/asyncHandler";
+import DOMPurify from "isomorphic-dompurify";
 
 export const getLatestBlog = asyncHandler(async (req: Request, res: Response) => {
   const blog = await Blog.findOne().sort({ createdAt: -1 });
@@ -71,7 +72,7 @@ export const createBlog = asyncHandler(async (req: AuthenticatedRequest, res: Re
   const userAuthorised = ["ADMIN", "ORGANIZOR"].includes(user.role);
 
   if (!userAuthorised) {
-    throw new ApiError(UNAUTHORIZED, "access denied, you arent authorised to perform this action");
+    throw new ApiError(FORBIDDEN, "access denied, you are not authorized to perform this action");
   }
 
   const slug = validated.title.split(" ").join("-").toLocaleLowerCase();
@@ -81,7 +82,16 @@ export const createBlog = asyncHandler(async (req: AuthenticatedRequest, res: Re
 
   if (BlogAlreadyExist) throw new ApiError(CONFLICT, "blog with this slug already exist");
 
-  const blog = await Blog.create({ ...validated, slug });
+  // sanitize rich text to prevent XSS
+  const sanitizedContent = DOMPurify.sanitize(validated.content);
+  const sanitizedDescription = validated.description ? DOMPurify.sanitize(validated.description) : "";
+
+  const blog = await Blog.create({
+    ...validated,
+    content: sanitizedContent,
+    description: sanitizedDescription,
+    slug,
+  });
 
   res.status(201).json({
     blog,
@@ -112,7 +122,7 @@ export const updateBlogBySlug = asyncHandler(async (req: AuthenticatedRequest, r
   const userAuthorised = ["ADMIN", "ORGANIZOR"].includes(user.role);
 
   if (!userAuthorised) {
-    throw new ApiError(UNAUTHORIZED, "access denied, you arent authorised to perform this action");
+    throw new ApiError(FORBIDDEN, "access denied, you are not authorized to perform this action");
   }
 
   let newSlug = slug;
@@ -120,18 +130,24 @@ export const updateBlogBySlug = asyncHandler(async (req: AuthenticatedRequest, r
     newSlug = validated.title.split(" ").join("-").toLocaleLowerCase();
   }
 
+  const updateData: any = { ...validated, slug: newSlug };
+  if (validated.content) {
+    updateData.content = DOMPurify.sanitize(validated.content);
+  }
+  if (validated.description) {
+    updateData.description = DOMPurify.sanitize(validated.description);
+  }
+
   const blog = await Blog.findOneAndUpdate(
     { slug },
-    { ...validated, slug: newSlug },
+    updateData,
     {
       new: true,
     },
   );
 
   if (!blog) {
-    return res.status(404).json({
-      message: "Blog not found",
-    });
+    throw new ApiError(NOT_FOUND, "Blog not found");
   }
 
   res.status(200).json({
@@ -164,15 +180,13 @@ export const deleteBlogBySlug = asyncHandler(async (req: AuthenticatedRequest, r
   const userAuthorised = user.role === "ADMIN";
 
   if (!userAuthorised) {
-    throw new ApiError(UNAUTHORIZED, "access denied, you arent authorised to perform this action");
+    throw new ApiError(FORBIDDEN, "access denied, admin role required");
   }
 
   const blog = await Blog.findOneAndDelete({ slug });
 
   if (!blog) {
-    return res.status(404).json({
-      message: "Blog not found",
-    });
+    throw new ApiError(NOT_FOUND, "Blog not found");
   }
 
   res.status(200).json({
@@ -275,7 +289,7 @@ export const setBlogOfMonth = asyncHandler(async (req: AuthenticatedRequest, res
 
   const userAuthorised = user.role === "ADMIN";
   if (!userAuthorised) {
-    throw new ApiError(UNAUTHORIZED, "access denied, you arent authorised to perform this action");
+    throw new ApiError(FORBIDDEN, "access denied, admin role required");
   }
 
   const updatedBlog = await Blog.findOneAndUpdate(

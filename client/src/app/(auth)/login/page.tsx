@@ -43,32 +43,32 @@ const LoginPage = () => {
     }),
   };
 
-  const loginAsSampleAdmin = () => {
-    const sampleAdmin = {
-      _id: "sample-admin-id-001",
-      moodleID: "99999999",
-      name: "MASC Lead Admin",
-      role: "ADMIN",
-      department: "COMP",
-      division: "A",
-      year: "TE",
-      registeredEvents: [],
-      likedBlogs: [],
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
+  const loginAsSampleAdmin = async () => {
+    try {
+      setLoading(true);
+      const { data } = await axiosInstance.post(
+        "/auth/login",
+        { moodleID: "admin", password: "admin123" },
+        { withCredentials: true }
+      );
 
-    Cookie.set("jwt", "sample-admin-demo-jwt-token");
-    if (typeof window !== "undefined") {
-      localStorage.setItem("masc-sample-user", JSON.stringify(sampleAdmin));
+      Cookie.set("jwt", data.token, { expires: 1 });
+      if (typeof window !== "undefined") {
+        localStorage.setItem("masc_jwt", data.token);
+      }
+
+      setUser(data.userExist);
+      setAuth(true);
+      toasty(`Logged in as ${data.userExist.name} (${data.userExist.role} role)`);
+      if (redirectTo) {
+        return redirectTo === "/" || redirectTo === "/login" ? router.push("/profile") : router.push(redirectTo);
+      }
+      router.push("/profile");
+    } catch (error: any) {
+      toasty("Failed to log in as Sample Admin");
+    } finally {
+      setLoading(false);
     }
-    setUser(sampleAdmin as any);
-    setAuth(true);
-    toasty("Logged in as Sample Admin (ADMIN role)");
-    if (redirectTo) {
-      return redirectTo === "/" || redirectTo === "/login" ? router.push("/profile") : router.push(redirectTo);
-    }
-    router.push("/profile");
   };
 
   const handleLogin = async () => {
@@ -78,17 +78,12 @@ const LoginPage = () => {
 
       if (!moodleID || !password) return toasty("an incomplete form cant be submitted");
 
-      // Check for sample admin credentials
-      if (
-        (moodleID.trim() === "99999999" || moodleID.trim().toLowerCase() === "admin") &&
-        password === "admin123"
-      ) {
-        return loginAsSampleAdmin();
-      }
-
       const { data } = await axiosInstance.post("/auth/login", loginData, { withCredentials: true });
 
-      Cookie.set("jwt", data.token);
+      Cookie.set("jwt", data.token, { expires: 1 });
+      if (typeof window !== "undefined") {
+        localStorage.setItem("masc_jwt", data.token);
+      }
 
       setUser(data.userExist);
       setAuth(true);
@@ -98,7 +93,7 @@ const LoginPage = () => {
       }
     } catch (error: any) {
       toasty("Login Failed");
-      if (error.response.data.errors?.length > 0) {
+      if (error?.response?.data?.errors?.length > 0) {
         return error.response.data.errors.map((err: { path: string; message: string }) =>
           toasty(`${err.path}, ${err.message}`),
         );
