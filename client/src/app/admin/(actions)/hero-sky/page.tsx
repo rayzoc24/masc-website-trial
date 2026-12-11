@@ -22,7 +22,7 @@ const field = "mt-2 block w-full min-w-0 border border-slate-500/40 bg-transpare
 const button = "cursor-target border border-slate-500/40 px-3 py-2 text-sm hover:border-sky-500 focus-visible:outline-2 focus-visible:outline-sky-500";
 
 function FeaturedSkyForm() {
-  const [date, setDate] = useState("");
+  const [editedDate, setEditedDate] = useState<string | null>(null);
   const [savedDate, setSavedDate] = useState<string | null>(null);
   const [view, setView] = useState(DEFAULT_SKY_VIEW);
   const [previewMode, setPreviewMode] = useState<"fixed" | "live">("fixed");
@@ -40,15 +40,13 @@ function FeaturedSkyForm() {
     updateClock();
     const timer = window.setInterval(updateClock, 15_000);
     const request = new AbortController();
-    axiosInstance.get<{ date: string | null }>("/hero-sky", { signal: request.signal })
+    axiosInstance.get<{ date: string | null }>("/hero-sky", { signal: request.signal, timeout: 10_000 })
       .then(({ data }) => {
         setSavedDate(data.date);
-        setDate(data.date ?? "");
       })
       .catch(() => {
         if (request.signal.aborted) return;
         setFailedToLoad(true);
-        setMessage("Could not load the featured date. Reload to try again.");
       })
       .finally(() => {
         if (!request.signal.aborted) setLoading(false);
@@ -60,6 +58,7 @@ function FeaturedSkyForm() {
   }, []);
 
   const today = clock ? getThaneDate(clock) : "";
+  const date = editedDate ?? savedDate ?? today;
   const previewDate = previewMode === "live" ? today : date || today;
   const previewTime = previewMode === "live" && clock ? timeInThane.format(clock) : time || nightTime;
   const previewMinutes = Number(previewTime.slice(0, 2)) * 60 + Number(previewTime.slice(3));
@@ -80,12 +79,13 @@ function FeaturedSkyForm() {
     setSaving(true);
     setMessage("");
     try {
-      const { data } = await axiosInstance.put<{ date: string | null }>("/hero-sky", { date: nextDate });
-      setDate(data.date ?? "");
+      const { data } = await axiosInstance.put<{ date: string | null }>("/hero-sky", { date: nextDate }, { timeout: 10_000 });
       setSavedDate(data.date);
+      setEditedDate(null);
+      setFailedToLoad(false);
       setMessage(data.date ? "Featured date saved." : "Featured date removed.");
     } catch {
-      setMessage("Could not save the featured date. Try again.");
+      setMessage(nextDate ? "Could not publish the featured date. Try again when the server is available." : "Could not remove the featured date. Try again when the server is available.");
     } finally {
       setSaving(false);
     }
@@ -93,6 +93,7 @@ function FeaturedSkyForm() {
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!date || loading || saving) return;
     void save(date);
   }
 
@@ -143,8 +144,8 @@ function FeaturedSkyForm() {
             <div className="mt-5 grid grid-cols-2 gap-3">
               <label className="min-w-0 text-xs" htmlFor="featured-sky-date">Featured date
                 <input id="featured-sky-date" type="date" value={date} min="0001-01-01" max="9999-12-31"
-                  required disabled={loading || saving || failedToLoad}
-                  onChange={(event) => { setDate(event.target.value); setPreviewMode("fixed"); }} className={field} />
+                  required disabled={saving}
+                  onChange={(event) => { setEditedDate(event.target.value); setPreviewMode("fixed"); }} className={field} />
               </label>
               <label className="min-w-0 text-xs">Preview time (IST)
                 <input type="time" value={previewTime} disabled={previewMode === "live"}
@@ -168,12 +169,12 @@ function FeaturedSkyForm() {
             <div className="mt-5 border-t border-slate-500/25 pt-4">
               <p className={panelTitle}>Homepage featured date</p>
               <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">
-                {savedDate ? `Published for ${savedDate} at 21:00 IST.` : "No featured date is published."} The preview time and overlays apply here only.
+                {loading ? "Checking the published date…" : failedToLoad ? "Could not load the published date. You can still preview any date." : savedDate ? `Published for ${savedDate} at 21:00 IST.` : "No featured date is published."} The preview time and overlays apply here only.
               </p>
               <div className="mt-3 flex flex-wrap gap-2">
-                <button type="submit" disabled={!date || loading || saving || failedToLoad}
+                <button type="submit" disabled={!date || loading || saving}
                   className={`${button} bg-sky-700 font-semibold text-white disabled:opacity-45`}>Save date</button>
-                <button type="button" disabled={!savedDate || saving || loading || failedToLoad}
+                <button type="button" disabled={!savedDate || saving || loading}
                   onClick={() => void save(null)} className={`${button} disabled:opacity-45`}>Remove featured date</button>
               </div>
               {(loading || saving || message) && (
@@ -194,8 +195,8 @@ function FeaturedSkyForm() {
             <h2 className={panelTitle}>Seasonal presets</h2>
             <div className="mt-3 grid grid-cols-2 gap-2">
               {seasons.map((season) => (
-                <button key={season.name} type="button" className={button} disabled={!today || loading || saving || failedToLoad}
-                  onClick={() => { setDate(`${(date || today).slice(0, 4)}-${season.date}`); setTime(nightTime); setPreviewMode("fixed"); }}>
+                <button key={season.name} type="button" className={button} disabled={!today || saving}
+                  onClick={() => { setEditedDate(`${(date || today).slice(0, 4)}-${season.date}`); setTime(nightTime); setPreviewMode("fixed"); }}>
                   {season.name}
                 </button>
               ))}
